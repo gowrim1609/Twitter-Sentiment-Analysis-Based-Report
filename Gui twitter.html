@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>📊 Twitter Sentiment Analyzer</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Consolas&family=Helvetica:wght@400;700&display=swap');
+
+  body {
+    background-color: #121212;
+    color: #e0e0e0;
+    font-family: 'Helvetica', sans-serif;
+    margin: 0;
+    padding: 0;
+  }
+  header {
+    background-color: #1e1e1e;
+    padding: 20px 30px;
+    text-align: center;
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    user-select:none;
+  }
+  main {
+    max-width: 900px;
+    margin: 30px auto;
+    background-color: #1e1e1e;
+    border-radius: 12px;
+    box-shadow: 0 5px 15px rgb(0 0 0 / 0.7);
+    padding: 20px 30px 40px 30px;
+  }
+  label {
+    font-size: 1.1rem;
+    display: block;
+    margin-bottom: 8px;
+  }
+  input[type=text], input[type=file] {
+    font-size: 1rem;
+    width: 100%;
+    border-radius: 6px;
+    border: none;
+    padding: 10px 15px;
+    background-color: #2e2e2e;
+    color: #f0f0f0;
+    margin-bottom: 20px;
+    box-sizing: border-box;
+  }
+  input[type=text]:focus {
+    outline: 2px solid #2962FF;
+    background-color: #3a3a3a;
+  }
+  button {
+    background-color: #2962FF;
+    border: none;
+    color: white;
+    padding: 14px 24px;
+    font-size: 1.1rem;
+    font-weight: 700;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 0.3s ease;
+  }
+  button:hover {
+    background-color: #0039CB;
+  }
+  section {
+    margin-top: 25px;
+  }
+  #output {
+    background-color: #2e2e2e;
+    font-family: 'Consolas', monospace;
+    font-size: 0.95rem;
+    line-height: 1.3;
+    padding: 15px;
+    border-radius: 10px;
+    overflow-y: auto;
+    max-height: 350px;
+    white-space: pre-wrap;
+  }
+  canvas {
+    margin: 15px auto;
+    display: block;
+    border-radius: 12px;
+    background-color: #222222;
+  }
+  h2 {
+    color: #2962FF;
+    font-weight: 700;
+    margin-top: 40px;
+    margin-bottom: 16px;
+  }
+  .chart-container {
+    text-align: center;
+  }
+
+  footer {
+    margin-top: 40px;
+    text-align: center;
+    font-size: 0.85rem;
+    color: #888;
+    user-select:none;
+  }
+</style>
+</head>
+<body>
+<header>
+  📊 Twitter Sentiment Analyzer
+</header>
+<main>
+  <form id="inputForm">
+    <label for="csvFile">Upload CSV file (must have columns: target,id,date,flag,user,text):</label>
+    <input type="file" id="csvFile" accept=".csv" required />
+    <label for="keyword">Enter Keyword, Hashtag, or @Username:</label>
+    <input type="text" id="keyword" placeholder="e.g. #happy, covid" required />
+    <button type="submit" id="analyzeBtn">Analyze Sentiment</button>
+  </form>
+
+  <section id="resultSection" style="display:none;">
+    <h2>Analysis Output</h2>
+    <pre id="output"></pre>
+
+    <div class="chart-container" id="pieChartContainer"></div>
+    <div class="chart-container" id="barChartContainer"></div>
+
+    <section id="topTweetsSection" style="margin-top:20px;">
+      <h2>Top Tweets</h2>
+      <h3>🔥 Top 3 Positive Tweets:</h3>
+      <div id="topPositive"></div>
+      <h3>💢 Top 3 Negative Tweets:</h3>
+      <div id="topNegative"></div>
+    </section>
+
+    <section id="wordCloudSection">
+      <h2>Word Clouds</h2>
+      <canvas id="wordCloudPositive" width="800" height="400" style="margin-bottom:40px;"></canvas>
+      <canvas id="wordCloudNeutral" width="800" height="400" style="margin-bottom:40px;"></canvas>
+      <canvas id="wordCloudNegative" width="800" height="400"></canvas>
+    </section>
+  </section>
+</main>
+<footer>
+  Created with ❤️ using JavaScript and Canvas
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.3.2/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.3.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/wordcloud@1.1.2/src/wordcloud2.min.js"></script>
+<script>
+// Simple sentiment analyzer based on AFINN from Sentiment.js
+// A lightweight alternative to TextBlob for client side analysis
+
+// AFINN-based word polarity dictionary
+// Source: https://github.com/thisandagain/sentiment/blob/master/lib/afinn.json (subset)
+const afinn = {
+  "love": 3, "happy": 2, "joy": 3, "like": 2, "amazing": 4, "best": 3, "good": 2, "great": 3, "awesome": 4,
+  "work": 1, "nice": 2, "sweet": 2, "thank": 2, "fun": 2,
+  "hate": -3, "terrible": -3, "bad": -2, "worst": -3, "awful": -3, "angry": -3, "sad": -2, "dislike": -2,
+  "problem": -2, "fail": -3, "pain": -2,
+  "neutral": 0, "okay": 0
+};
+
+function analyzeTextSentiment(text) {
+  if (!text) return {label:"neutral 😐", polarity:0};
+
+  let words = text.toLowerCase().replace(/[^a-z\s]/g, '').split(/\s+/);
+  let score = 0;
+  words.forEach(word => {
+    if (afinn[word] !== undefined) {
+      score += afinn[word];
+    }
+  });
+
+  let polarity = score / (words.length || 1);
+  let label = "neutral 😐";
+  if (polarity > 0) label = "positive 😊";
+  else if (polarity < 0) label = "negative 😠";
+
+  return {label, polarity};
+}
+
+function generateWordFrequency(textArray) {
+  const freq = {};
+  textArray.forEach(text => {
+    let words = text.toLowerCase().replace(/[^a-z\s]/g, '').split(/\s+/);
+    words.forEach(word => {
+      if(word.length > 2) { // minimal word length filter
+        freq[word] = (freq[word] || 0) + 1;
+      }
+    });
+  });
+  return freq;
+}
+
+function drawWordCloud(canvasId, textArray, title) {
+  const freq = generateWordFrequency(textArray);
+  const wordEntries = Object.entries(freq).map(([word, count]) => [word, count]);
+
+  if(wordEntries.length === 0) {
+    const ctx = document.getElementById(canvasId).getContext('2d');
+    ctx.clearRect(0, 0, 800, 400);
+    ctx.font = "20px Helvetica";
+    ctx.fillStyle = '#e0e0e0';
+    ctx.fillText(`No words for ${title}`, 20, 200);
+    return;
+  }
+
+  WordCloud(document.getElementById(canvasId), {
+    list: wordEntries,
+    gridSize: 20,
+    weightFactor: 8,
+    fontFamily: 'Helvetica, Arial',
+    color: 'random-light',
+    backgroundColor: '#222222',
+    rotateRatio: 0.4,
+    rotationSteps: 2,
+    drawOutOfBound: false,
+    hover: window.cfg && window.cfg.hover,
+  });
+}
+
+function showMessage(msg, isError = false) {
+  const output = document.getElementById("output");
+  output.textContent += msg + "\n";
+  if (isError) {
+    output.style.color = "#f44336"; // red
+  } else {
+    output.style.color = "#e0e0e0";
+  }
+}
+
+function clearOutput() {
+  const output = document.getElementById("output");
+  output.textContent = "";
+  output.style.color = "#e0e0e0";
+  document.getElementById("topPositive").innerHTML = "";
+  document.getElementById("topNegative").innerHTML = "";
+  document.getElementById("pieChartContainer").innerHTML = "";
+  document.getElementById("barChartContainer").innerHTML = "";
+  ['wordCloudPositive', 'wordCloudNeutral', 'wordCloudNegative'].forEach(canvasId => {
+    const c = document.getElementById(canvasId).getContext('2d');
+    c.clearRect(0, 0, 800, 400);
+  });
+}
+
+function createChart(ctx, type, labels, data, colors, title) {
+  return new Chart(ctx, {
+    type,
+    data: {
+      labels: labels,
+      datasets: [{
+        label: '# of Tweets',
+        data: data,
+        backgroundColor: colors,
+        borderWidth: 0,
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: {
+        legend: {
+          display: type === 'pie',
+          position: 'bottom',
+          labels: { color: '#e0e0e0' }
+        },
+        title: {
+          display: true,
+          text: title,
+          color: '#2962FF',
+          font: {size: 18, weight: 'bold'}
+        },
+        tooltip: {
+          enabled: true,
+        }
+      },
+      scales: type === 'bar' ? {
+        y: {
+          beginAtZero: true,
+          ticks: {color: '#e0e0e0'},
+          grid: { color: 'rgba(255,255,255,0.1)' }
+        },
+        x: {
+          ticks: {color: '#e0e0e0'},
+          grid: { color: 'rgba(255,255,255,0.1)' }
+        }
+      } : {}
+    },
+  });
+}
+
+document.getElementById('inputForm').addEventListener('submit', e => {
+  e.preventDefault();
+  clearOutput();
+
+  const fileInput = document.getElementById('csvFile');
+  const keywordInput = document.getElementById('keyword');
+  const keyword = keywordInput.value.trim();
+  const outputEl = document.getElementById('output');
+
+  if (!fileInput.files.length) {
+    alert("Please upload a CSV file.");
+    return;
+  }
+  if (!keyword) {
+    alert("Please enter a keyword or hashtag.");
+    return;
+  }
+
+  showMessage(`🔍 Loading and analyzing tweets for keyword: "${keyword}"...`);
+
+  const file = fileInput.files[0];
+
+  Papa.parse(file, {
+    header: false,
+    encoding: "latin1",
+    skipEmptyLines: true,
+    worker: true,
+    complete: function(results) {
+      // Assign columns as per your CSV format
+      // Columns: target, id, date, flag, user, text
+      const data = results.data;
+
+      // Skip header row in original CSV if any, or handle properly
+      if(data.length === 0) {
+        showMessage("📁 CSV file is empty or invalid.", true);
+        return;
+      }
+
+      // Filter tweets by keyword
+      // data[i][5] = text column (0-based indexing)
+      let filtered = data.filter(row => {
+        if(row.length < 6) return false;
+        return row[5].toLowerCase().includes(keyword.toLowerCase());
+      });
+
+      if(filtered.length === 0) {
+        showMessage(`ℹ️ No tweets found containing "${keyword}".`);
+        return;
+      }
+
+      // Sample up to 1000 if larger
+      if(filtered.length > 1000) {
+        // Simple random sampling
+        const shuffled = filtered.sort(() => 0.5 - Math.random());
+        filtered = shuffled.slice(0, 1000);
+      }
+
+      // Analyze sentiments
+      let analyzedTweets = filtered.map(row => {
+        const text = row[5];
+        const sentiment = analyzeTextSentiment(text);
+        return {
+          target: row[0],
+          id: row[1],
+          date: row[2],
+          flag: row[3],
+          user: row[4],
+          text,
+          sentiment: sentiment.label,
+          polarity: sentiment.polarity,
+        };
+      });
+
+      // Display summary and samples
+      showMessage(`🔎 Analyzed ${analyzedTweets.length} tweets with keyword: "${keyword}"`);
+      showMessage(`\n💬 Sample analyzed tweets:\n`);
+
+      analyzedTweets.slice(0,3).forEach(t => {
+        showMessage(`- ${t.text} (${t.sentiment})`);
+      });
+
+      // Sentiment counts
+      const sentimentCategories = ["positive 😊", "neutral 😐", "negative 😠"];
+      const sentimentColors = ["#4CAF50", "#FFC107", "#F44336"];
+      const sentimentCounts = sentimentCategories.map(cat => analyzedTweets.filter(t => t.sentiment === cat).length);
+
+      // Show charts
+      const pieCanvas = document.createElement('canvas');
+      const barCanvas = document.createElement('canvas');
+
+      const pieContainer = document.getElementById('pieChartContainer');
+      pieContainer.innerHTML = '';
+      pieContainer.appendChild(pieCanvas);
+
+      const barContainer = document.getElementById('barChartContainer');
+      barContainer.innerHTML = '';
+      barContainer.appendChild(barCanvas);
+
+      createChart(pieCanvas.getContext('2d'), 'pie', sentimentCategories, sentimentCounts, sentimentColors, `Sentiment Distribution for "${keyword}"`);
+      createChart(barCanvas.getContext('2d'), 'bar', sentimentCategories, sentimentCounts, sentimentColors, `Sentiment Counts for "${keyword}"`);
+
+      // Top tweets
+      function escapeHtml(text){
+        return text.replace(/[&<>"']/g, function(m) {
+          return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m];
+        });
+      }
+
+      const topPosContainer = document.getElementById('topPositive');
+      topPosContainer.innerHTML = '';
+      analyzedTweets.sort((a,b) => b.polarity - a.polarity).slice(0, 3).forEach(t => {
+        topPosContainer.innerHTML += `<p><b>(${t.polarity.toFixed(2)})</b> ${escapeHtml(t.text)}</p>`;
+      });
+      const topNegContainer = document.getElementById('topNegative');
+      topNegContainer.innerHTML = '';
+      analyzedTweets.sort((a,b) => a.polarity - b.polarity).slice(0, 3).forEach(t => {
+        topNegContainer.innerHTML += `<p><b>(${t.polarity.toFixed(2)})</b> ${escapeHtml(t.text)}</p>`;
+      });
+
+      // Word clouds
+      const positiveTexts = analyzedTweets.filter(t => t.sentiment === "positive 😊").map(t => t.text);
+      const neutralTexts = analyzedTweets.filter(t => t.sentiment === "neutral 😐").map(t => t.text);
+      const negativeTexts = analyzedTweets.filter(t => t.sentiment === "negative 😠").map(t => t.text);
+
+      drawWordCloud('wordCloudPositive', positiveTexts, 'Positive 😊 Tweets');
+      drawWordCloud('wordCloudNeutral', neutralTexts, 'Neutral 😐 Tweets');
+      drawWordCloud('wordCloudNegative', negativeTexts, 'Negative 😠 Tweets');
+
+      document.getElementById('resultSection').style.display = 'block';
+
+      showMessage(`\n📁 Analysis completed. You can scroll the output and view charts above.`);
+    },
+    error: function(err) {
+      alert("Error reading CSV file: " + err.message);
+    }
+  });
+});
+</script>
+</body>
+</html>
+
